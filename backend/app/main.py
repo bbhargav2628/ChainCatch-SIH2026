@@ -1,8 +1,10 @@
 import random
 import string
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
@@ -15,10 +17,29 @@ app = FastAPI(title="ChainCatch API", version="0.2.0")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=config.ALLOWED_ORIGINS,
+    allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+# Sliding-window per-IP rate limiter for LIVE MODE requests
+_LIVE_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _check_live_rate_limit(client_ip: str) -> None:
+    limit = config.LIVE_RATE_LIMIT_PER_MIN
+    if limit <= 0:
+        return
+    now = time.monotonic()
+    bucket = _LIVE_RATE_BUCKETS[client_ip]
+    while bucket and now - bucket[0] > 60.0:
+        bucket.popleft()
+    if len(bucket) >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail={"reason": "Too many live trace requests. Please wait a minute or use DEMO MODE.", "code": "rate_limited"},
+        )
+    bucket.append(now)
 
 # Analyses are persisted in SQLite via store.py (cache/analyses.db) so
 # /api/report/{case_id} survives restarts.
@@ -64,6 +85,7 @@ def demo_cases():
 
 @app.get("/api/analyze")
 def analyze(
+    request: Request,
     wallet: str = Query(..., min_length=3),
     mode: str = Query("demo", pattern="^(demo|live)$"),
     chain: str = Query(None, description="Required when mode=live: 'ethereum' or 'tron'"),
@@ -73,6 +95,8 @@ def analyze(
     wallet = wallet.strip()
 
     if mode == "live":
+        client_ip = request.client.host if request.client else "unknown"
+        _check_live_rate_limit(client_ip)
         return _analyze_live(wallet, chain, since, direction)
     return _analyze_demo(wallet)
 

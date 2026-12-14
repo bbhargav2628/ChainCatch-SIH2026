@@ -36,3 +36,10 @@ CACHE_TTL_SECONDS = _int_env("CACHE_TTL_SECONDS", 300)
 REQUEST_TIMEOUT_SECONDS = _int_env("REQUEST_TIMEOUT_SECONDS", 10)
 MIN_NATIVE_AMOUNT = _float_env("MIN_NATIVE_AMOUNT", 0.001)
 MIN_TOKEN_AMOUNT = _float_env("MIN_TOKEN_AMOUNT", 1.0)
+LIVE_RATE_LIMIT_PER_MIN = _int_env("LIVE_RATE_LIMIT_PER_MIN", 20)
+
+_raw_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "https://chaincatch-sih-2026.vercel.app,http://127.0.0.1:8080,http://localhost:8080,null",
+).strip()
+ALLOWED_ORIGINS = ["*"] if _raw_origins == "*" else [o.strip() for o in _raw_origins.split(",") if o.strip()]
