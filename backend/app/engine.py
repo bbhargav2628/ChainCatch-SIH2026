@@ -95,24 +95,38 @@ def compute_layout(nodes: list, edges: list, root_id: str):
                     depths[neigh] = depths[node] + 1
                     nxt.append(neigh)
         frontier = nxt
-    # any disconnected node (shouldn't normally happen) gets depth 0
+
+    # Walk upstream predecessors (for incoming / bidirectional traces) to negative depths
+    up_frontier = [root_id]
+    while up_frontier:
+        nxt = []
+        for node in up_frontier:
+            for pred in g.predecessors(node):
+                if pred not in seen:
+                    seen.add(pred)
+                    depths[pred] = depths[node] - 1
+                    nxt.append(pred)
+        up_frontier = nxt
+
     for n in nodes:
         depths.setdefault(n["id"], 0)
 
+    min_depth = min(depths.values()) if depths else 0
+    max_depth = max(depths.values()) if depths else 0
+
     by_depth = {}
     for n in nodes:
-        by_depth.setdefault(depths[n["id"]], []).append(n["id"])
+        by_depth.setdefault(depths[n["id"]] - min_depth, []).append(n["id"])
 
     x_gap, y_gap = 220, 130
     positions = {}
-    max_depth = max(by_depth.keys()) if by_depth else 0
     for depth, ids in by_depth.items():
         count = len(ids)
         for i, node_id in enumerate(ids):
             y = (i - (count - 1) / 2) * y_gap
             positions[node_id] = {"x": depth * x_gap + 80, "y": y + 260}
 
-    hops_traced = max_depth
+    hops_traced = max(max_depth, abs(min_depth))
     return positions, hops_traced
 
 

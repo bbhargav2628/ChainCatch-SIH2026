@@ -45,14 +45,19 @@ def _lookup_live_entity(address: str, chain: str):
     return lookup_public_entity(address, chain) or lookup_vasp(address, chain)
 
 
-def trace_wallet(wallet: str, chain: str, since: str | None = None):
+def trace_wallet(wallet: str, chain: str, since: str | None = None, direction: str = "outgoing"):
     """
     Returns (case, meta) matching the DEMO_CASES shape.
     `since` optionally filters transactions at or after an ISO-8601 UTC timestamp.
+    `direction` controls traversal: 'outgoing' (destinations), 'incoming' (sources), or 'both'.
     """
     chain = (chain or "").lower().strip()
     if chain not in ADAPTERS:
         raise BlockchainAPIError(f"Unsupported chain '{chain}'. Choose ethereum or tron.", code="unsupported_chain")
+
+    direction = (direction or "outgoing").lower().strip()
+    if direction not in ("outgoing", "incoming", "both"):
+        direction = "outgoing"
 
     wallet = wallet.strip()
     validator = is_valid_ethereum_address if chain == "ethereum" else is_valid_tron_address
@@ -103,13 +108,16 @@ def trace_wallet(wallet: str, chain: str, since: str | None = None):
         return nid
 
     get_or_create_node(wallet, 0)
-    frontier = deque([(wallet, 0)])
+    initial_dirs = ["outgoing", "incoming"] if direction == "both" else [direction]
+    frontier = deque((wallet, 0, d) for d in initial_dirs)
+    visited = set()  # tracks (address_lower, branch_dir)
 
     while frontier and len(nodes) < config.MAX_WALLETS:
-        address, hop = frontier.popleft()
-        if address.lower() in visited or hop > config.MAX_HOPS:
+        address, hop, branch_dir = frontier.popleft()
+        visit_key = (address.lower(), branch_dir)
+        if visit_key in visited or hop > config.MAX_HOPS:
             continue
-        visited.add(address.lower())
+        visited.add(visit_key)
 
         cached = cache.get(chain, address, config.CACHE_TTL_SECONDS)
         if cached is not None:
@@ -133,37 +141,46 @@ def trace_wallet(wallet: str, chain: str, since: str | None = None):
             raise NoTransactionsError(chain.capitalize(), wallet)
 
         total_tx_seen += len(txs)
-        src_id = node_ids[address.lower()]
+        cur_id = node_ids[address.lower()]
 
-        # Follow outgoing transfers, filtering dust and optional pre-incident history,
-        # and prioritizing larger-value flows so MAX_WALLETS isn't wasted on micro-transfers.
-        outgoing = []
+        # Follow transfers in branch_dir ('outgoing' or 'incoming'), filtering dust
+        # and optional pre-incident history, and prioritizing larger-value flows.
+        matched = []
         for t in txs:
-            if t["from"].lower() != address.lower() or not t["to"]:
-                continue
+            if branch_dir == "outgoing":
+                if t["from"].lower() != address.lower() or not t["to"]:
+                    continue
+            else:
+                if t["to"].lower() != address.lower() or not t["from"]:
+                    continue
             if _is_dust(t):
                 continue
             if since_dt:
                 tx_dt = _parse_iso(t.get("timestamp"))
                 if tx_dt and tx_dt < since_dt:
                     continue
-            outgoing.append(t)
+            matched.append(t)
 
-        # Fallback: if dust filter removed everything on the root wallet, keep non-zero outgoing
-        if not outgoing and address.lower() == wallet.lower():
-            outgoing = [t for t in txs if t["from"].lower() == address.lower() and t["to"]]
+        # Fallback: if dust filter removed everything on the root wallet, keep non-zero transfers
+        if not matched and address.lower() == wallet.lower():
+            if branch_dir == "outgoing":
+                matched = [t for t in txs if t["from"].lower() == address.lower() and t["to"]]
+            else:
+                matched = [t for t in txs if t["to"].lower() == address.lower() and t["from"]]
 
-        outgoing.sort(key=lambda t: (t.get("amount") or 0.0, t.get("timestamp") or ""), reverse=True)
+        matched.sort(key=lambda t: (t.get("amount") or 0.0, t.get("timestamp") or ""), reverse=True)
 
-        for t in outgoing[:config.MAX_TRANSACTIONS_PER_WALLET]:
+        for t in matched[:config.MAX_TRANSACTIONS_PER_WALLET]:
             if len(nodes) >= config.MAX_WALLETS:
                 break
-            counterparty = t["to"]
-            dst_id = get_or_create_node(counterparty, hop + 1)
+            counterparty = t["to"] if branch_dir == "outgoing" else t["from"]
+            other_id = get_or_create_node(counterparty, hop + 1)
+            edge_src = cur_id if branch_dir == "outgoing" else other_id
+            edge_dst = other_id if branch_dir == "outgoing" else cur_id
             edges.append({
                 "id": f"T{len(edges) + 1}",
-                "source": src_id,
-                "target": dst_id,
+                "source": edge_src,
+                "target": edge_dst,
                 "amount": t["amount"],
                 "asset": t["asset"],
                 "timestamp": t["timestamp"],
@@ -176,14 +193,14 @@ def trace_wallet(wallet: str, chain: str, since: str | None = None):
             entity = _lookup_live_entity(counterparty, chain)
             cat = entity.get("category", "vasp") if entity else None
             if entity and cat == "vasp":
-                if dst_id not in vasp_endpoint_nodes:
-                    vasp_endpoint_nodes.append(dst_id)
+                if other_id not in vasp_endpoint_nodes:
+                    vasp_endpoint_nodes.append(other_id)
             elif entity and cat == "bridge":
-                bridge_hits.append((dst_id, entity, t))
+                bridge_hits.append((other_id, entity, t))
             elif entity and cat == "contract":
                 pass  # Stop expansion at known DEX/mixer contracts to avoid crawling unrelated users
             elif hop + 1 <= config.MAX_HOPS:
-                frontier.append((counterparty, hop + 1))
+                frontier.append((counterparty, hop + 1, branch_dir))
 
     edges = _dedupe_edges(edges)
     clusters = _detect_clusters(edges)

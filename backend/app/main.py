@@ -68,11 +68,12 @@ def analyze(
     mode: str = Query("demo", pattern="^(demo|live)$"),
     chain: str = Query(None, description="Required when mode=live: 'ethereum' or 'tron'"),
     since: str = Query(None, description="Optional ISO-8601 UTC timestamp filter for LIVE MODE"),
+    direction: str = Query("outgoing", pattern="^(outgoing|incoming|both)$"),
 ):
     wallet = wallet.strip()
 
     if mode == "live":
-        return _analyze_live(wallet, chain, since)
+        return _analyze_live(wallet, chain, since, direction)
     return _analyze_demo(wallet)
 
 
@@ -88,14 +89,14 @@ def _analyze_demo(wallet: str):
     return _finalize(case, nodes, edges, hops_traced, result_mode, data_source)
 
 
-def _analyze_live(wallet: str, chain: str, since: str | None = None):
+def _analyze_live(wallet: str, chain: str, since: str | None = None, direction: str = "outgoing"):
     if not chain:
         raise HTTPException(
             status_code=400,
             detail={"reason": "Select a blockchain (ethereum or tron) for LIVE MODE.", "code": "missing_chain"},
         )
     try:
-        case, meta = live_tracing.trace_wallet(wallet, chain, since=since)
+        case, meta = live_tracing.trace_wallet(wallet, chain, since=since, direction=direction)
     except BlockchainAPIError as e:
         # Never crash the app on a live-API failure: return a clear, structured
         # error so the frontend can show "LIVE DATA UNAVAILABLE" + fall back to DEMO MODE.

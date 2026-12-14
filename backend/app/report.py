@@ -126,9 +126,50 @@ def build_report_pdf(analysis: dict) -> bytes:
     items = [ListItem(Paragraph(r, body)) for r in risk["reasons"]]
     elems.append(ListFlowable(items, bulletType="bullet", start="circle"))
 
-    elems.append(Paragraph("Supporting Transaction Hashes", h2))
-    hashes = ", ".join(e["tx_hash"] for e in analysis["graph"]["edges"])
-    elems.append(Paragraph(hashes, ParagraphStyle("mono2", parent=body, fontSize=7.5, fontName="Courier")))
+    cell_mono = ParagraphStyle("cellMono", parent=body, fontSize=7, fontName="Courier", leading=9)
+    cell_norm = ParagraphStyle("cellNorm", parent=body, fontSize=7.5, leading=9.5)
+
+    elems.append(Paragraph("Traced Wallet & Entity Addresses", h2))
+    addr_rows = [["Label", "Type", "Chain", "Address"]]
+    for n in analysis["graph"]["nodes"][:40]:
+        addr_rows.append([
+            Paragraph(str(n.get("label", "")), cell_norm),
+            Paragraph(str(n.get("type", "")).upper(), cell_norm),
+            Paragraph(str(n.get("chain", "")), cell_norm),
+            Paragraph(str(n.get("address", "")), cell_mono),
+        ])
+    t_addr = Table(addr_rows, colWidths=[35 * mm, 22 * mm, 25 * mm, 83 * mm], repeatRows=1)
+    t_addr.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f2937")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTSIZE", (0, 0), (-1, 0), 8),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c7ccd6")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    elems.append(t_addr)
+
+    elems.append(Paragraph("Supporting Transaction Evidence", h2))
+    tx_rows = [["Flow", "Amount", "Timestamp", "Tx Hash"]]
+    for e in analysis["graph"]["edges"][:50]:
+        tx_rows.append([
+            Paragraph(f"{e['source_label']} → {e['target_label']}", cell_norm),
+            Paragraph(f"{e['amount']} {e['asset']}", cell_norm),
+            Paragraph(str(e.get("timestamp", "")), cell_norm),
+            Paragraph(str(e.get("tx_hash", "")), cell_mono),
+        ])
+    t_tx = Table(tx_rows, colWidths=[45 * mm, 25 * mm, 35 * mm, 60 * mm], repeatRows=1)
+    t_tx.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f2937")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTSIZE", (0, 0), (-1, 0), 8),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#c7ccd6")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    elems.append(t_tx)
 
     elems.append(Spacer(1, 10))
     elems.append(Paragraph(
