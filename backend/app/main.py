@@ -18,6 +18,7 @@ app = FastAPI(title="ChainCatch API", version="0.2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https://chain-?catch-sih-2026.*\.vercel\.app$",
     allow_methods=["GET"],
     allow_headers=["*"],
 )
@@ -47,6 +48,16 @@ def _check_live_rate_limit(client_ip: str) -> None:
 
 def _new_case_id() -> str:
     return "NCRP-2026-" + "".join(random.choices(string.digits, k=6))
+
+
+@app.get("/")
+def root():
+    return {
+        "service": "ChainCatch API",
+        "status": "ok",
+        "health": "/api/health",
+        "docs": "/docs",
+    }
 
 
 @app.get("/api/health")

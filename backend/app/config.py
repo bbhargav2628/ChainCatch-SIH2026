@@ -40,6 +40,6 @@ LIVE_RATE_LIMIT_PER_MIN = _int_env("LIVE_RATE_LIMIT_PER_MIN", 20)
 
 _raw_origins = os.getenv(
     "ALLOWED_ORIGINS",
-    "https://chaincatch-sih-2026.vercel.app,http://127.0.0.1:8080,http://localhost:8080,null",
+    "https://chain-catch-sih-2026.vercel.app,http://127.0.0.1:8080,http://localhost:8080,null",
 ).strip()
 ALLOWED_ORIGINS = ["*"] if _raw_origins == "*" else [o.strip() for o in _raw_origins.split(",") if o.strip()]

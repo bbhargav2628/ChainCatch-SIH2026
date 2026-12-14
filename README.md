@@ -1,7 +1,7 @@
 # ChainCatch: SIH 2026 Prototype
 
 <div align="center">
-  <a href="https://chaincatch-sih-2026.vercel.app">
+  <a href="https://chain-catch-sih-2026.vercel.app">
     <img src="https://img.shields.io/badge/🔴_LIVE_DEMO-Click_Here-blue?style=for-the-badge" alt="Live Demo" />
   </a>
   <p><i>Team CryptoKnights | Smart India Hackathon 2026 · Problem Statement 26183 (Ministry of Home Affairs)</i></p>
@@ -13,7 +13,7 @@ ChainCatch solves this with an **offline-first DEMO MODE** (zero setup, determin
 
 ## Live Deployment
 
-- **Frontend (web app):** hosted on Vercel — **[Open the live web application](https://chaincatch-sih-2026.vercel.app)**
+- **Frontend (web app):** hosted on Vercel — **[Open the live web application](https://chain-catch-sih-2026.vercel.app)**
 - **Backend (API):** hosted on Render (`https://chaincatch-backend.onrender.com`)
 
 > **Note on Render Free Tier:** The backend spins down after inactivity; the very first API call may take ~30–60 seconds to wake the instance. Subsequent requests are fast.
@@ -114,7 +114,7 @@ REQUEST_TIMEOUT_SECONDS=10
 MIN_NATIVE_AMOUNT=0.001
 MIN_TOKEN_AMOUNT=1.0
 LIVE_RATE_LIMIT_PER_MIN=20
-ALLOWED_ORIGINS=https://chaincatch-sih-2026.vercel.app,http://127.0.0.1:8080,http://localhost:8080,null
+ALLOWED_ORIGINS=https://chain-catch-sih-2026.vercel.app,http://127.0.0.1:8080,http://localhost:8080,null
 ```
 
 **Getting an Etherscan API key**

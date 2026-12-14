@@ -5,6 +5,7 @@ from app import config, main, store
 
 def test_health_status_and_demo_cases():
     client = TestClient(main.app)
+    assert client.get("/").json()["status"] == "ok"
     assert client.get("/api/health").json()["status"] == "ok"
     status = client.get("/api/status").json()
     assert status["public_entity_registry"]["loaded"] is True
