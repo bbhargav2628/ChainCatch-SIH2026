@@ -8,7 +8,7 @@ from fastapi.responses import Response
 
 from . import config, engine, live_tracing, store
 from .blockchain.base import BlockchainAPIError
-from .dataset import DATASET_LABEL
+from .dataset import DATASET_LABEL, PUBLIC_ENTITY_REGISTRY
 from .report import build_report_pdf
 
 app = FastAPI(title="ChainCatch API", version="0.2.0")
@@ -47,6 +47,7 @@ def api_status():
             "key_configured": bool(config.TRONSCAN_API_KEY),
         },
         "vasp_dataset": {"loaded": True, "label": DATASET_LABEL},
+        "public_entity_registry": {"loaded": True, "count": len(PUBLIC_ENTITY_REGISTRY)},
         "limits": {
             "max_hops": config.MAX_HOPS,
             "max_wallets": config.MAX_WALLETS,
@@ -66,11 +67,12 @@ def analyze(
     wallet: str = Query(..., min_length=3),
     mode: str = Query("demo", pattern="^(demo|live)$"),
     chain: str = Query(None, description="Required when mode=live: 'ethereum' or 'tron'"),
+    since: str = Query(None, description="Optional ISO-8601 UTC timestamp filter for LIVE MODE"),
 ):
     wallet = wallet.strip()
 
     if mode == "live":
-        return _analyze_live(wallet, chain)
+        return _analyze_live(wallet, chain, since)
     return _analyze_demo(wallet)
 
 
@@ -86,14 +88,14 @@ def _analyze_demo(wallet: str):
     return _finalize(case, nodes, edges, hops_traced, result_mode, data_source)
 
 
-def _analyze_live(wallet: str, chain: str):
+def _analyze_live(wallet: str, chain: str, since: str | None = None):
     if not chain:
         raise HTTPException(
             status_code=400,
             detail={"reason": "Select a blockchain (ethereum or tron) for LIVE MODE.", "code": "missing_chain"},
         )
     try:
-        case, meta = live_tracing.trace_wallet(wallet, chain)
+        case, meta = live_tracing.trace_wallet(wallet, chain, since=since)
     except BlockchainAPIError as e:
         # Never crash the app on a live-API failure: return a clear, structured
         # error so the frontend can show "LIVE DATA UNAVAILABLE" + fall back to DEMO MODE.

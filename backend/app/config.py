@@ -19,6 +19,13 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def _float_env(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
 ETHERSCAN_API_KEY = os.getenv("ETHERSCAN_API_KEY", "").strip()
 TRONSCAN_API_KEY = os.getenv("TRONSCAN_API_KEY", "").strip()
 
@@ -27,3 +34,5 @@ MAX_WALLETS = _int_env("MAX_WALLETS", 100)
 MAX_TRANSACTIONS_PER_WALLET = _int_env("MAX_TRANSACTIONS_PER_WALLET", 100)
 CACHE_TTL_SECONDS = _int_env("CACHE_TTL_SECONDS", 300)
 REQUEST_TIMEOUT_SECONDS = _int_env("REQUEST_TIMEOUT_SECONDS", 10)
+MIN_NATIVE_AMOUNT = _float_env("MIN_NATIVE_AMOUNT", 0.001)
+MIN_TOKEN_AMOUNT = _float_env("MIN_TOKEN_AMOUNT", 1.0)

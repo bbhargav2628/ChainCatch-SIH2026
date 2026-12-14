@@ -2,19 +2,12 @@
 LIVE MODE tracing engine.
 
 Fetches real transactions via the Etherscan / TRONSCAN adapters, then runs
-a bounded multi-hop traversal, a simple "common destination" clustering
-heuristic, VASP-registry matching and explainable risk-signal derivation —
-the live-data counterpart to the pre-built demo cases in dataset.py /
-engine.py. The output shape matches a DEMO_CASES entry so it flows through
-the same engine.build_graph_payload / engine.score_risk / engine.match_vasp
-functions and renders in the same dashboard UI.
-
-Guardrails (config.py / .env): MAX_HOPS, MAX_WALLETS and
-MAX_TRANSACTIONS_PER_WALLET bound the traversal so a real, highly active
-wallet can't trigger unbounded crawling or blow through an API quota.
+a bounded, value-prioritized multi-hop traversal with dust filtering,
+multi-heuristic clustering, public entity/VASP/bridge attribution, and
+explainable risk-signal derivation.
 """
 from collections import defaultdict, deque
-from datetime import datetime
+from datetime import datetime, timezone
 
 from . import cache, config
 from .blockchain import etherscan, tronscan
@@ -26,20 +19,36 @@ from .blockchain.base import (
     is_valid_ethereum_address,
     is_valid_tron_address,
 )
-from .dataset import lookup_vasp
+from .dataset import lookup_public_entity, lookup_vasp
 
 ADAPTERS = {"ethereum": etherscan, "tron": tronscan}
 
 
-def trace_wallet(wallet: str, chain: str):
-    """
-    Returns (case, meta) where `case` matches the DEMO_CASES shape and
-    `meta` carries {"data_source", "adapter", "fetch_errors", "wallets_visited"}
-    for the UI's DATA SOURCE / API status indicators.
+def _parse_iso(ts: str):
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
 
-    Raises a BlockchainAPIError subclass (never a raw exception) on any
-    failure — the caller (main.py) turns that into a clean HTTP error the
-    frontend can show and recover from without crashing.
+
+def _is_dust(tx: dict) -> bool:
+    amt = tx.get("amount") or 0
+    asset = (tx.get("asset") or "").upper()
+    if asset in ("ETH", "TRX"):
+        return amt < config.MIN_NATIVE_AMOUNT
+    return amt < config.MIN_TOKEN_AMOUNT
+
+
+def _lookup_live_entity(address: str, chain: str):
+    return lookup_public_entity(address, chain) or lookup_vasp(address, chain)
+
+
+def trace_wallet(wallet: str, chain: str, since: str | None = None):
+    """
+    Returns (case, meta) matching the DEMO_CASES shape.
+    `since` optionally filters transactions at or after an ISO-8601 UTC timestamp.
     """
     chain = (chain or "").lower().strip()
     if chain not in ADAPTERS:
@@ -53,8 +62,8 @@ def trace_wallet(wallet: str, chain: str):
     api_key = config.ETHERSCAN_API_KEY if chain == "ethereum" else config.TRONSCAN_API_KEY
     if chain == "ethereum" and not api_key:
         raise MissingAPIKeyError("Etherscan")
-    # TRONSCAN works keyless (lower rate limit) so it isn't hard-required here.
 
+    since_dt = _parse_iso(since) if since else None
     adapter = ADAPTERS[chain]
 
     nodes, node_ids, edges = [], {}, []
@@ -63,23 +72,31 @@ def trace_wallet(wallet: str, chain: str):
     data_sources = set()
     fetch_errors = []
     vasp_endpoint_nodes = []
+    bridge_hits = []
     hops_traced = 0
 
     def get_or_create_node(address, hop):
         key = address.lower()
         if key in node_ids:
             return node_ids[key]
-        vasp = lookup_vasp(address, chain)
+        entity = _lookup_live_entity(address, chain)
         nid = f"W{len(nodes)}"
-        ntype = "vasp" if vasp else ("suspect" if hop == 0 else "wallet")
+        if entity:
+            cat = entity.get("category", "vasp")
+            ntype = cat if cat in ("vasp", "bridge", "contract") else "vasp"
+            label = entity["vasp_id"]
+        else:
+            ntype = "suspect" if hop == 0 else "wallet"
+            label = "Suspect Wallet" if hop == 0 else f"Wallet {len(nodes)}"
+
         node = {
             "id": nid,
             "address": address,
             "chain": chain.capitalize(),
             "type": ntype,
-            "label": vasp["vasp_id"] if vasp else ("Suspect Wallet" if hop == 0 else f"Wallet {len(nodes)}"),
+            "label": label,
         }
-        if vasp:
+        if entity and (entity.get("category") in ("vasp", None) or "Mixer" in entity.get("classification", "")):
             node["risk"] = "high"
         nodes.append(node)
         node_ids[key] = nid
@@ -105,7 +122,7 @@ def trace_wallet(wallet: str, chain: str):
                 )
             except BlockchainAPIError:
                 if address.lower() == wallet.lower():
-                    raise  # a failure on the reported wallet aborts the whole analysis
+                    raise
                 fetch_errors.append(address)
                 continue
             txs = [t.to_dict() for t in tx_objs]
@@ -118,13 +135,25 @@ def trace_wallet(wallet: str, chain: str):
         total_tx_seen += len(txs)
         src_id = node_ids[address.lower()]
 
-        # Follow only this wallet's own OUTGOING transfers, so the trace stays
-        # anchored on where the reported wallet's funds went (not every
-        # counterparty's unrelated history).
-        outgoing = sorted(
-            (t for t in txs if t["from"].lower() == address.lower() and t["to"]),
-            key=lambda t: t["timestamp"],
-        )
+        # Follow outgoing transfers, filtering dust and optional pre-incident history,
+        # and prioritizing larger-value flows so MAX_WALLETS isn't wasted on micro-transfers.
+        outgoing = []
+        for t in txs:
+            if t["from"].lower() != address.lower() or not t["to"]:
+                continue
+            if _is_dust(t):
+                continue
+            if since_dt:
+                tx_dt = _parse_iso(t.get("timestamp"))
+                if tx_dt and tx_dt < since_dt:
+                    continue
+            outgoing.append(t)
+
+        # Fallback: if dust filter removed everything on the root wallet, keep non-zero outgoing
+        if not outgoing and address.lower() == wallet.lower():
+            outgoing = [t for t in txs if t["from"].lower() == address.lower() and t["to"]]
+
+        outgoing.sort(key=lambda t: (t.get("amount") or 0.0, t.get("timestamp") or ""), reverse=True)
 
         for t in outgoing[:config.MAX_TRANSACTIONS_PER_WALLET]:
             if len(nodes) >= config.MAX_WALLETS:
@@ -132,37 +161,56 @@ def trace_wallet(wallet: str, chain: str):
             counterparty = t["to"]
             dst_id = get_or_create_node(counterparty, hop + 1)
             edges.append({
-                "id": f"T{len(edges) + 1}", "source": src_id, "target": dst_id,
-                "amount": t["amount"], "asset": t["asset"], "timestamp": t["timestamp"],
-                "block": t["block_number"], "chain": chain.capitalize(), "tx_hash": t["tx_hash"],
+                "id": f"T{len(edges) + 1}",
+                "source": src_id,
+                "target": dst_id,
+                "amount": t["amount"],
+                "asset": t["asset"],
+                "timestamp": t["timestamp"],
+                "block": t["block_number"],
+                "chain": chain.capitalize(),
+                "tx_hash": t["tx_hash"],
             })
             hops_traced = max(hops_traced, hop + 1)
-            is_vasp = bool(lookup_vasp(counterparty, chain))
-            if is_vasp:
+
+            entity = _lookup_live_entity(counterparty, chain)
+            cat = entity.get("category", "vasp") if entity else None
+            if entity and cat == "vasp":
                 if dst_id not in vasp_endpoint_nodes:
                     vasp_endpoint_nodes.append(dst_id)
+            elif entity and cat == "bridge":
+                bridge_hits.append((dst_id, entity, t))
+            elif entity and cat == "contract":
+                pass  # Stop expansion at known DEX/mixer contracts to avoid crawling unrelated users
             elif hop + 1 <= config.MAX_HOPS:
                 frontier.append((counterparty, hop + 1))
 
     edges = _dedupe_edges(edges)
     clusters = _detect_clusters(edges)
-    signals = _derive_signals(nodes, edges, hops_traced, bool(vasp_endpoint_nodes), clusters)
+    cross_chain = _build_cross_chain_lead(chain, bridge_hits)
+    signals = _derive_signals(
+        nodes, edges, hops_traced, bool(vasp_endpoint_nodes), clusters, bool(bridge_hits)
+    )
 
     data_source = "live" if "live" in data_sources else ("cache" if data_sources else "live")
+    chains_analyzed = [chain.capitalize()]
+    if cross_chain and cross_chain["to_chain"] not in chains_analyzed:
+        chains_analyzed.append(cross_chain["to_chain"])
 
     case = {
         "label": f"Live {chain.capitalize()} trace",
         "reported_wallet": wallet,
         "primary_chain": chain.capitalize(),
-        "chains_analyzed": [chain.capitalize()],
+        "chains_analyzed": chains_analyzed,
         "nodes": nodes,
         "edges": edges,
         "clusters": clusters,
         "vasp_endpoint_node": vasp_endpoint_nodes[0] if vasp_endpoint_nodes else None,
         "vasp_endpoint_nodes": vasp_endpoint_nodes,
-        "cross_chain": None,
+        "cross_chain": cross_chain,
         "signals": signals,
         "total_transactions_analyzed": total_tx_seen,
+        "is_live": True,
     }
     meta = {
         "data_source": data_source,
@@ -173,10 +221,31 @@ def trace_wallet(wallet: str, chain: str):
     return case, meta
 
 
+def _build_cross_chain_lead(chain: str, bridge_hits: list):
+    if not bridge_hits:
+        return None
+    dst_id, entity, tx = bridge_hits[0]
+    targets = entity.get("target_chains") or ["TRON"]
+    to_chain = "TRON" if "TRON" in targets else targets[0]
+    return {
+        "from_chain": chain.capitalize(),
+        "to_chain": to_chain,
+        "bridge_node": dst_id,
+        "bridge_name": entity["name"],
+        "evidence": [
+            f"bridge contract detected: {entity['name']} ({entity['vasp_id']})",
+            f"outgoing bridge transfer: {tx['amount']} {tx['asset']} at {tx['timestamp']} (tx {tx['tx_hash'][:18]}…)",
+            f"candidate destination chains: {', '.join(targets)} — correlate matching value/time window on destination chain",
+        ],
+    }
+
+
 def _dedupe_edges(edges):
     seen, out = set(), []
     for e in edges:
-        key = e["tx_hash"] or (e["source"], e["target"], e["timestamp"])
+        key = (e["tx_hash"], e["asset"], e["source"], e["target"]) if e.get("tx_hash") else (
+            e["source"], e["target"], e["timestamp"], e["asset"]
+        )
         if key in seen:
             continue
         seen.add(key)
@@ -185,15 +254,24 @@ def _dedupe_edges(edges):
 
 
 def _detect_clusters(edges):
-    """Wallets that send to the SAME downstream wallet within this trace —
-    a simple, explainable 'common destination' clustering heuristic."""
-    incoming = defaultdict(list)
-    for e in edges:
-        incoming[e["target"]].append(e["source"])
-
+    """
+    Explainable live clustering heuristics:
+    1. Common destination: >=2 distinct wallets sending to the same downstream wallet.
+    2. Rapid fan-out: 1 wallet splitting funds to >=3 distinct wallets within 30 minutes.
+    3. Pass-through peel chain: a wallet forwarding >=85% of received volume within 60 minutes.
+    """
     clusters, cid, claimed = [], 1, set()
-    for sources in incoming.values():
-        distinct = [w for w in dict.fromkeys(sources) if w not in claimed]
+
+    # 1. Common destination
+    incoming = defaultdict(list)
+    outgoing = defaultdict(list)
+    for e in edges:
+        incoming[e["target"]].append(e)
+        outgoing[e["source"]].append(e)
+
+    for target, in_edges in incoming.items():
+        distinct = [e["source"] for e in in_edges]
+        distinct = [w for w in dict.fromkeys(distinct) if w not in claimed]
         if len(distinct) >= 2:
             clusters.append({
                 "cluster_id": f"LC{cid}",
@@ -206,10 +284,55 @@ def _detect_clusters(edges):
             })
             claimed.update(distinct)
             cid += 1
+
+    # 2. Rapid fan-out (structuring)
+    for src, out_edges in outgoing.items():
+        targets = list(dict.fromkeys(e["target"] for e in out_edges))
+        if len(targets) >= 3:
+            times = sorted(t for t in (_parse_iso(e.get("timestamp")) for e in out_edges) if t)
+            if len(times) >= 2 and (times[-1] - times[0]).total_seconds() <= 1800:
+                group = [w for w in [src] + targets if w not in claimed]
+                if len(group) >= 3:
+                    clusters.append({
+                        "cluster_id": f"LC{cid}",
+                        "wallet_ids": group,
+                        "characteristics": [
+                            f"rapid fan-out to {len(targets)} destinations within 30 minutes",
+                            "potential structuring / layering pattern",
+                        ],
+                        "risk": "high",
+                    })
+                    claimed.update(group)
+                    cid += 1
+
+    # 3. Pass-through / peel-chain wallets
+    passthroughs = []
+    for wid, in_edges in incoming.items():
+        out_edges = outgoing.get(wid, [])
+        if not out_edges or wid in claimed:
+            continue
+        in_amt = sum(e.get("amount") or 0 for e in in_edges)
+        out_amt = sum(e.get("amount") or 0 for e in out_edges)
+        if in_amt > 0 and (out_amt / in_amt) >= 0.85:
+            in_t = min((t for t in (_parse_iso(e.get("timestamp")) for e in in_edges) if t), default=None)
+            out_t = min((t for t in (_parse_iso(e.get("timestamp")) for e in out_edges) if t), default=None)
+            if in_t and out_t and 0 <= (out_t - in_t).total_seconds() <= 3600:
+                passthroughs.append(wid)
+    if len(passthroughs) >= 2:
+        clusters.append({
+            "cluster_id": f"LC{cid}",
+            "wallet_ids": passthroughs,
+            "characteristics": [
+                "pass-through / peel-chain behaviour (>=85% of funds forwarded within 60 min)",
+                "consistent with automated or coordinated mule hopping",
+            ],
+            "risk": "high",
+        })
+
     return clusters
 
 
-def _derive_signals(nodes, edges, hops_traced, vasp_hit, clusters):
+def _derive_signals(nodes, edges, hops_traced, vasp_hit, clusters, bridge_hit=False):
     wallets = [n for n in nodes if n["type"] in ("suspect", "wallet")]
     senders = {e["source"] for e in edges}
 
@@ -225,16 +348,15 @@ def _derive_signals(nodes, edges, hops_traced, vasp_hit, clusters):
         "amount_correlation": round(amount_corr, 2),
         "vasp_interaction": 1.0 if vasp_hit else 0.0,
         "cluster_behavior": round(min(1.0, 0.3 + 0.25 * len(clusters)), 2) if clusters else 0.1,
-        "cross_chain_signals": 0.0,  # this trace is single-chain; see cross-chain notes in README
+        "cross_chain_signals": 0.85 if bridge_hit else 0.0,
     }
 
 
 def _timing_signal(edges):
     if len(edges) < 2:
         return 0.3
-    try:
-        times = sorted(datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")) for e in edges)
-    except (ValueError, TypeError):
+    times = sorted(t for t in (_parse_iso(e.get("timestamp")) for e in edges) if t)
+    if len(times) < 2:
         return 0.3
     gaps = [(b - a).total_seconds() / 60 for a, b in zip(times, times[1:])]
     avg_gap = (sum(gaps) / len(gaps)) if gaps else 999

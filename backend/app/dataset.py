@@ -33,11 +33,145 @@ VASP_REGISTRY = {
     },
 }
 
+PUBLIC_DATASET_LABEL = "Public On-Chain Attribution Registry (well-known exchanges, bridges & contracts)"
+
+# Well-known public addresses for LIVE MODE attribution (Ethereum & TRON).
+# Strictly separate from the synthetic DEMO_CASES / VASP_REGISTRY above.
+PUBLIC_ENTITY_REGISTRY = {
+    # --- Major Exchanges (Ethereum) ---
+    "0x28c6c06298d514db089934071355e5743bf21d60": {
+        "vasp_id": "BINANCE-14",
+        "name": "Binance Hot Wallet 14",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "0x21a31ee1afc51d94c2efccaa2092ad1028285549": {
+        "vasp_id": "BINANCE-15",
+        "name": "Binance Hot Wallet 15",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "0xdfd5293d8e347dfe59e90efd55b2956a1343963d": {
+        "vasp_id": "BINANCE-16",
+        "name": "Binance Hot Wallet 16",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "0x503828976d22510aad0201ac7ec88293211d23da": {
+        "vasp_id": "COINBASE-2",
+        "name": "Coinbase Hot Wallet 2",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "0x71660c4005ba85c37ccec55d0c4493e66fe775d3": {
+        "vasp_id": "COINBASE-1",
+        "name": "Coinbase Hot Wallet 1",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "0x2910543af39aba0cd09dbb2d50200b3e800a63d2": {
+        "vasp_id": "KRAKEN-1",
+        "name": "Kraken Exchange Wallet",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "0x6cc5f688a315f3dc28a7781717a9a798a59fda7b": {
+        "vasp_id": "OKX-1",
+        "name": "OKX Exchange Wallet",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "0xf89d7b9c864f589bbf53a82105107622b35eaa40": {
+        "vasp_id": "BYBIT-1",
+        "name": "Bybit Hot Wallet",
+        "chain": "Ethereum",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    # --- Major Exchanges (TRON) ---
+    "TNXoiAJ3dct8Fjg4M9fkLFh9S2v9TXc32G": {
+        "vasp_id": "BINANCE-TRON-1",
+        "name": "Binance TRON Hot Wallet",
+        "chain": "TRON",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "TAUN6FwrnwwmaEqYcckffC7wYmbaS6cBiX": {
+        "vasp_id": "OKX-TRON-1",
+        "name": "OKX TRON Hot Wallet",
+        "chain": "TRON",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    "TJDENsfBJs4RFETt1X1W8wMDc8M5XnJhCe": {
+        "vasp_id": "BYBIT-TRON-1",
+        "name": "Bybit TRON Hot Wallet",
+        "chain": "TRON",
+        "category": "vasp",
+        "classification": "Exchange Hot Wallet",
+    },
+    # --- Cross-Chain Bridges ---
+    "0x3ee18b2214aff97000d974cf647e7c347e8fa585": {
+        "vasp_id": "WORMHOLE-BRIDGE",
+        "name": "Wormhole Token Bridge",
+        "chain": "Ethereum",
+        "category": "bridge",
+        "target_chains": ["TRON", "Solana", "BSC", "Arbitrum"],
+        "classification": "Cross-Chain Bridge Contract",
+    },
+    "0x8731d54e9d02c286767d56ac03e8037c07e01e98": {
+        "vasp_id": "STARGATE-ETH",
+        "name": "Stargate Finance Router",
+        "chain": "Ethereum",
+        "category": "bridge",
+        "target_chains": ["Arbitrum", "Optimism", "Polygon", "BSC"],
+        "classification": "Cross-Chain Bridge Contract",
+    },
+    "0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5": {
+        "vasp_id": "ACROSS-BRIDGE",
+        "name": "Across Protocol SpokePool",
+        "chain": "Ethereum",
+        "category": "bridge",
+        "target_chains": ["Arbitrum", "Optimism", "Polygon", "Base"],
+        "classification": "Cross-Chain Bridge Contract",
+    },
+    # --- Known DEX Routers & High-Risk Contracts ---
+    "0x7a250d5630b4cf539739df2c5dacb4c659f2488d": {
+        "vasp_id": "UNISWAP-V2",
+        "name": "Uniswap V2 Router",
+        "chain": "Ethereum",
+        "category": "contract",
+        "classification": "DEX Router Contract",
+    },
+    "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45": {
+        "vasp_id": "UNISWAP-V3",
+        "name": "Uniswap V3 SwapRouter02",
+        "chain": "Ethereum",
+        "category": "contract",
+        "classification": "DEX Router Contract",
+    },
+    "0xd90e2f925da726b50c4ed8d0fb90ad053324f31b": {
+        "vasp_id": "TORNADO-ROUTER",
+        "name": "Tornado Cash Router",
+        "chain": "Ethereum",
+        "category": "contract",
+        "classification": "High-Risk Privacy Mixer",
+    },
+}
+
 _VASP_REGISTRY_LOWER = {k.lower(): v for k, v in VASP_REGISTRY.items()}
+_PUBLIC_ENTITY_LOWER = {k.lower(): v for k, v in PUBLIC_ENTITY_REGISTRY.items()}
 
 
 def lookup_vasp(address: str, chain: str | None = None):
-    """Case-aware VASP lookup: case-insensitive for EVM (0x), exact-first for TRON."""
+    """Case-aware lookup in the synthetic demo VASP_REGISTRY."""
     if not address:
         return None
     addr = address.strip()
@@ -45,6 +179,17 @@ def lookup_vasp(address: str, chain: str | None = None):
     if is_evm:
         return _VASP_REGISTRY_LOWER.get(addr.lower())
     return VASP_REGISTRY.get(addr) or _VASP_REGISTRY_LOWER.get(addr.lower())
+
+
+def lookup_public_entity(address: str, chain: str | None = None):
+    """Case-aware lookup in PUBLIC_ENTITY_REGISTRY for LIVE MODE."""
+    if not address:
+        return None
+    addr = address.strip()
+    is_evm = addr.lower().startswith("0x") or (chain or "").lower() == "ethereum"
+    if is_evm:
+        return _PUBLIC_ENTITY_LOWER.get(addr.lower())
+    return PUBLIC_ENTITY_REGISTRY.get(addr) or _PUBLIC_ENTITY_LOWER.get(addr.lower())
 
 # ---------------------------------------------------------------------------
 # Pre-built demo cases

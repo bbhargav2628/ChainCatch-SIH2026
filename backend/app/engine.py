@@ -23,7 +23,9 @@ from .dataset import (
     SIGNAL_LABELS,
     SIGNAL_REASON_TEXT,
     DATASET_LABEL,
+    PUBLIC_DATASET_LABEL,
     lookup_vasp,
+    lookup_public_entity,
 )
 
 RISK_HIGH = 80
@@ -166,24 +168,27 @@ def match_vasp(case: dict):
         return None
 
     nodes_by_id = {n["id"]: n for n in case["nodes"]}
+    is_live = bool(case.get("is_live"))
     matches = []
     for nid in node_ids:
         node = nodes_by_id.get(nid)
         if not node:
             continue
-        reg = lookup_vasp(node["address"], node.get("chain"))
+        pub_reg = lookup_public_entity(node["address"], node.get("chain")) if is_live else None
+        reg = pub_reg or lookup_vasp(node["address"], node.get("chain"))
         if reg:
+            label = PUBLIC_DATASET_LABEL if pub_reg else DATASET_LABEL
             matches.append({
                 **reg,
                 "address": node["address"],
-                "confidence": 91,
+                "confidence": 94 if pub_reg else 91,
                 "evidence": [
-                    "traced endpoint matches a labelled wallet in the demo VASP registry",
+                    f"traced endpoint matches a labelled address in the {'public attribution' if pub_reg else 'demo VASP'} registry",
                     "repeated interaction across the traced path",
                     "high fund concentration at this endpoint relative to upstream hops",
                     "temporal and path evidence consistent with a fund-flow destination",
                 ],
-                "dataset_label": DATASET_LABEL,
+                "dataset_label": label,
             })
     if not matches:
         return None
