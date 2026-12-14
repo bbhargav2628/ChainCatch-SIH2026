@@ -26,7 +26,7 @@ from .blockchain.base import (
     is_valid_ethereum_address,
     is_valid_tron_address,
 )
-from .dataset import VASP_REGISTRY
+from .dataset import lookup_vasp
 
 ADAPTERS = {"ethereum": etherscan, "tron": tronscan}
 
@@ -62,14 +62,14 @@ def trace_wallet(wallet: str, chain: str):
     total_tx_seen = 0
     data_sources = set()
     fetch_errors = []
-    vasp_endpoint_node = None
+    vasp_endpoint_nodes = []
     hops_traced = 0
 
     def get_or_create_node(address, hop):
         key = address.lower()
         if key in node_ids:
             return node_ids[key]
-        vasp = VASP_REGISTRY.get(key) or VASP_REGISTRY.get(address)
+        vasp = lookup_vasp(address, chain)
         nid = f"W{len(nodes)}"
         ntype = "vasp" if vasp else ("suspect" if hop == 0 else "wallet")
         node = {
@@ -137,15 +137,16 @@ def trace_wallet(wallet: str, chain: str):
                 "block": t["block_number"], "chain": chain.capitalize(), "tx_hash": t["tx_hash"],
             })
             hops_traced = max(hops_traced, hop + 1)
-            is_vasp = bool(VASP_REGISTRY.get(counterparty.lower()) or VASP_REGISTRY.get(counterparty))
+            is_vasp = bool(lookup_vasp(counterparty, chain))
             if is_vasp:
-                vasp_endpoint_node = dst_id
+                if dst_id not in vasp_endpoint_nodes:
+                    vasp_endpoint_nodes.append(dst_id)
             elif hop + 1 <= config.MAX_HOPS:
                 frontier.append((counterparty, hop + 1))
 
     edges = _dedupe_edges(edges)
     clusters = _detect_clusters(edges)
-    signals = _derive_signals(nodes, edges, hops_traced, vasp_endpoint_node is not None, clusters)
+    signals = _derive_signals(nodes, edges, hops_traced, bool(vasp_endpoint_nodes), clusters)
 
     data_source = "live" if "live" in data_sources else ("cache" if data_sources else "live")
 
@@ -157,7 +158,8 @@ def trace_wallet(wallet: str, chain: str):
         "nodes": nodes,
         "edges": edges,
         "clusters": clusters,
-        "vasp_endpoint_node": vasp_endpoint_node,
+        "vasp_endpoint_node": vasp_endpoint_nodes[0] if vasp_endpoint_nodes else None,
+        "vasp_endpoint_nodes": vasp_endpoint_nodes,
         "cross_chain": None,
         "signals": signals,
         "total_transactions_analyzed": total_tx_seen,

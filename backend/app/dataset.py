@@ -33,6 +33,19 @@ VASP_REGISTRY = {
     },
 }
 
+_VASP_REGISTRY_LOWER = {k.lower(): v for k, v in VASP_REGISTRY.items()}
+
+
+def lookup_vasp(address: str, chain: str | None = None):
+    """Case-aware VASP lookup: case-insensitive for EVM (0x), exact-first for TRON."""
+    if not address:
+        return None
+    addr = address.strip()
+    is_evm = addr.lower().startswith("0x") or (chain or "").lower() == "ethereum"
+    if is_evm:
+        return _VASP_REGISTRY_LOWER.get(addr.lower())
+    return VASP_REGISTRY.get(addr) or _VASP_REGISTRY_LOWER.get(addr.lower())
+
 # ---------------------------------------------------------------------------
 # Pre-built demo cases
 # ---------------------------------------------------------------------------

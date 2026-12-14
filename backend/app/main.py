@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
-from . import config, engine, live_tracing
+from . import config, engine, live_tracing, store
 from .blockchain.base import BlockchainAPIError
 from .dataset import DATASET_LABEL
 from .report import build_report_pdf
@@ -20,8 +20,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory store of generated analyses, keyed by case_id (fine for a local demo)
-ANALYSIS_STORE: dict = {}
+# Analyses are persisted in SQLite via store.py (cache/analyses.db) so
+# /api/report/{case_id} survives restarts.
 
 
 def _new_case_id() -> str:
@@ -118,8 +118,18 @@ def _finalize(case, nodes, edges, hops_traced, mode, data_source, adapter=None):
     vasp_match = engine.match_vasp(case)
 
     relevant_tx = len(edges)
-    primary_asset = edges[0]["asset"] if edges else ""
-    total_amt = sum(e["amount"] for e in edges if e["asset"] == primary_asset)
+    totals_by_asset = {}
+    for e in edges:
+        asset = e.get("asset") or ""
+        amt = e.get("amount") or 0
+        if asset:
+            totals_by_asset[asset] = totals_by_asset.get(asset, 0.0) + amt
+    totals_by_asset = {k: round(v, 3) for k, v in totals_by_asset.items()}
+    total_funds_str = (
+        " + ".join(f"{amt} {asset}" for asset, amt in totals_by_asset.items())
+        if totals_by_asset
+        else "0"
+    )
 
     case_id = _new_case_id()
     analysis = {
@@ -136,7 +146,8 @@ def _finalize(case, nodes, edges, hops_traced, mode, data_source, adapter=None):
             "total_transactions_analyzed": case["total_transactions_analyzed"],
             "relevant_transactions": relevant_tx,
             "hops_traced": hops_traced,
-            "total_funds_traced": f"{round(total_amt, 3)} {primary_asset}" if primary_asset else "0",
+            "total_funds_traced": total_funds_str,
+            "totals_by_asset": totals_by_asset,
         },
         "graph": {"nodes": nodes, "edges": edges},
         "clusters": case.get("clusters", []),
@@ -145,13 +156,13 @@ def _finalize(case, nodes, edges, hops_traced, mode, data_source, adapter=None):
         "risk": risk,
     }
 
-    ANALYSIS_STORE[case_id] = analysis
+    store.save_analysis(case_id, analysis)
     return analysis
 
 
 @app.get("/api/report/{case_id}")
 def get_report(case_id: str):
-    analysis = ANALYSIS_STORE.get(case_id)
+    analysis = store.get_analysis(case_id)
     if not analysis:
         raise HTTPException(status_code=404, detail="Case not found. Run /api/analyze first.")
     pdf_bytes = build_report_pdf(analysis)

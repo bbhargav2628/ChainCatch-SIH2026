@@ -2,7 +2,7 @@
 ChainCatch analysis engine.
 
 Everything here is intentionally simple and deterministic:
-- No live blockchain calls (DEMO MODE only, see live.py for the optional
+- No live blockchain calls (DEMO MODE only, see live_tracing.py for the optional
   LIVE MODE hook).
 - Risk scoring is a transparent weighted sum over explainable 0..1 signals,
   never a random number.
@@ -23,6 +23,7 @@ from .dataset import (
     SIGNAL_LABELS,
     SIGNAL_REASON_TEXT,
     DATASET_LABEL,
+    lookup_vasp,
 )
 
 RISK_HIGH = 80
@@ -157,25 +158,42 @@ def _fake_hash(seed: str) -> str:
 # VASP matching
 # ---------------------------------------------------------------------------
 def match_vasp(case: dict):
-    node_id = case.get("vasp_endpoint_node")
-    if not node_id:
+    node_ids = list(case.get("vasp_endpoint_nodes") or [])
+    primary_id = case.get("vasp_endpoint_node")
+    if primary_id and primary_id not in node_ids:
+        node_ids.insert(0, primary_id)
+    if not node_ids:
         return None
-    node = next(n for n in case["nodes"] if n["id"] == node_id)
-    reg = VASP_REGISTRY.get(node["address"])
-    if not reg:
+
+    nodes_by_id = {n["id"]: n for n in case["nodes"]}
+    matches = []
+    for nid in node_ids:
+        node = nodes_by_id.get(nid)
+        if not node:
+            continue
+        reg = lookup_vasp(node["address"], node.get("chain"))
+        if reg:
+            matches.append({
+                **reg,
+                "address": node["address"],
+                "confidence": 91,
+                "evidence": [
+                    "traced endpoint matches a labelled wallet in the demo VASP registry",
+                    "repeated interaction across the traced path",
+                    "high fund concentration at this endpoint relative to upstream hops",
+                    "temporal and path evidence consistent with a fund-flow destination",
+                ],
+                "dataset_label": DATASET_LABEL,
+            })
+    if not matches:
         return None
-    return {
-        **reg,
-        "address": node["address"],
-        "confidence": 91,
-        "evidence": [
-            "traced endpoint matches a labelled wallet in the demo VASP registry",
-            "repeated interaction across the traced path",
-            "high fund concentration at this endpoint relative to upstream hops",
-            "temporal and path evidence consistent with a fund-flow destination",
-        ],
-        "dataset_label": DATASET_LABEL,
-    }
+    primary = matches[0]
+    if len(matches) > 1:
+        primary["additional_vasps"] = [
+            {"vasp_id": m["vasp_id"], "name": m["name"], "address": m["address"], "chain": m["chain"]}
+            for m in matches[1:]
+        ]
+    return primary
 
 
 # ---------------------------------------------------------------------------
